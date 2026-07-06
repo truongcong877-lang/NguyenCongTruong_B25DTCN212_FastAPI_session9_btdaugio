@@ -1,4 +1,7 @@
 from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from pydantic import BaseModel, Field
 from typing import Optional, Any
 from datetime import datetime
@@ -34,6 +37,55 @@ def create_response(req: Request, statusCode: int, message: str, data=None, erro
     )
 
 
+def error_response(path: str, statusCode: int, message: str, error=None) -> JSONResponse:
+    """Build a JSONResponse using the shared BaseResponse envelope.
+
+    Ensures every error path propagates a consistent, machine-readable body
+    instead of FastAPI's default ``{"detail": ...}`` shape.
+    """
+    payload = BaseResponse(
+        statusCode=statusCode,
+        message=message,
+        data=None,
+        error=error,
+        timestamp=datetime.now().isoformat(),
+        path=path,
+    )
+    return JSONResponse(status_code=statusCode, content=payload.model_dump())
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    detail = exc.detail
+    if isinstance(detail, dict):
+        message = detail.get("message", "Đã xảy ra lỗi.")
+        error = detail.get("error")
+    else:
+        message = str(detail)
+        error = None
+    return error_response(request.url.path, exc.status_code, message, error)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    return error_response(
+        request.url.path,
+        status.HTTP_422_UNPROCESSABLE_ENTITY,
+        "Dữ liệu gửi lên không hợp lệ!",
+        error=exc.errors(),
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    return error_response(
+        request.url.path,
+        status.HTTP_500_INTERNAL_SERVER_ERROR,
+        "Đã xảy ra lỗi hệ thống không mong muốn!",
+        error=f"{type(exc).__name__}: {exc}",
+    )
+
+
 @app.get("/flights")
 def get_flights(req: Request, status_filter: Optional[str] = None):
     if status_filter:
@@ -60,13 +112,9 @@ def create_flight(req: Request, new_flight: CreateFlight):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={
-                    "statusCode": 400,
                     "message": "Lỗi: Số hiệu chuyến bay này đã tồn tại trên hệ thống điều hành!",
-                    "data": None,
                     "error": "ERR-AIR-01: Flight number conflict in current active schedule database.",
-                    "timestamp": datetime.now().isoformat(),
-                    "path": req.url.path
-                }
+                },
             )
 
     flight = {
