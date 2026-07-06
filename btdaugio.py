@@ -23,14 +23,25 @@ class CreateFlight(BaseModel):
     destination: str = Field(min_length=1)
     available_seats: int = Field(ge=1)
 
+def build_envelope(req: Request, statusCode: int, message: str, data=None, error=None) -> dict:
+    return {
+        "statusCode": statusCode,
+        "message": message,
+        "data": data,
+        "error": error,
+        "timestamp": datetime.now().isoformat(),
+        "path": req.url.path,
+    }
+
+
 def create_response(req: Request, statusCode: int, message: str, data=None, error=None):
-    return BaseResponse(
-        statusCode=statusCode,
-        message=message,
-        data=data,
-        error=error,
-        timestamp=datetime.now().isoformat(),
-        path=req.url.path
+    return BaseResponse(**build_envelope(req, statusCode, message, data, error))
+
+
+def raise_error(req: Request, statusCode: int, message: str, error=None, data=None):
+    raise HTTPException(
+        status_code=statusCode,
+        detail=build_envelope(req, statusCode, message, data, error),
     )
 
 
@@ -57,16 +68,11 @@ def create_flight(req: Request, new_flight: CreateFlight):
 
     for flight in flights_db:
         if flight["flight_number"] == new_flight.flight_number:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "statusCode": 400,
-                    "message": "Lỗi: Số hiệu chuyến bay này đã tồn tại trên hệ thống điều hành!",
-                    "data": None,
-                    "error": "ERR-AIR-01: Flight number conflict in current active schedule database.",
-                    "timestamp": datetime.now().isoformat(),
-                    "path": req.url.path
-                }
+            raise_error(
+                req,
+                status.HTTP_400_BAD_REQUEST,
+                "Lỗi: Số hiệu chuyến bay này đã tồn tại trên hệ thống điều hành!",
+                error="ERR-AIR-01: Flight number conflict in current active schedule database.",
             )
 
     flight = {
